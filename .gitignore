@@ -3,6 +3,6 @@ site/
 *.png
 *.traineddata
 teste.csv
-exemplo.pdf
+/exemplo.pdf
 probe.mjs
 inspect.mjs
