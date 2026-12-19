@@ -11,19 +11,37 @@ function theme(dark){
 }
 theme(localStorage.tema==='dark')
 $('#theme').onclick=()=>{localStorage.tema=document.body.classList.contains('dark')?'light':'dark';theme(localStorage.tema==='dark')}
-$('#help').onclick=()=>$('#guide').showModal()
+const tutorial=[
+ ['Selecione o PDF','Arraste a tabela do fornecedor ou clique em “Selecionar PDF”. Para testar sem arquivo, use o exemplo da Oficina Modelo.'],
+ ['Acompanhe a leitura','O sistema lê cada página e organiza produto, variação e preço. Aguarde a prévia aparecer. O PDF fica no seu navegador.'],
+ ['Baixe a planilha','Clique em “Baixar planilha” e abra Precos.csv no Excel. Se houver um preço suspeito, confira o PDF antes de usá-lo. Você pode baixar o arquivo sem alterar nada.']
+]
+function guide(i){
+ const dialog=$('#guide')
+ dialog.innerHTML=`<button class="close" aria-label="Fechar">${icon('x')}</button><small>Passo ${i+1} de 3</small><h2>${tutorial[i][0]}</h2><p>${tutorial[i][1]}</p><div class="actions">${i?'<button id="prev">Voltar</button>':''}<button class="primary">${i===2?'Entendi':'Próximo '+icon('arrow-right')}</button></div>`
+ lucide.createIcons()
+ dialog.querySelector('.close').onclick=()=>dialog.close()
+ if(i)$('#prev').onclick=()=>guide(i-1)
+ const next=dialog.querySelector('.primary')
+ next.onclick=()=>i===2?dialog.close():guide(i+1)
+ if(!dialog.open)dialog.showModal()
+ next.focus()
+}
+$('#help').onclick=()=>guide(0)
 let url
 function home(msg=''){
  if(url)URL.revokeObjectURL(url)
  pick.value=''
- draw(`<section><h1>Do PDF à planilha</h1><p>Envie a tabela do fornecedor. Confira as exceções e baixe os preços organizados.</p>
+ draw(`<section><h1>Do PDF à planilha</h1><p>Transforme a tabela do fornecedor em uma planilha para abrir no Excel.</p>
  ${msg?'<aside role="alert">'+escape(msg)+'</aside>':''}
  <div id="drop"><div class="papers"><b>PDF</b><b>CSV</b></div>
  <h2>Arraste o PDF para cá</h2><button class="primary" id="upload">${icon('upload')}Selecionar PDF</button>
  <small>Até 10 MB • 30 páginas</small></div>
  <button id="demo">Experimentar com o PDF de exemplo ${icon('arrow-right')}</button>
- <div class="steps">${[['Envie a tabela','Use o PDF original.'],['Confira os alertas','Veja só as exceções.'],['Baixe a planilha','Abra o CSV no Excel.']].map(([t,s],i)=>'<div><em>'+(i+1)+'</em><strong>'+t+'</strong><small>'+s+'</small></div>').join('')}</div>
+ <div class="steps">${[['Envie o PDF','Ou use o exemplo.'],['Aguarde a leitura','Os preços são extraídos.'],['Baixe a planilha','Abra no Excel.']].map(([t,s],i)=>'<button class="step" data-step="'+i+'"><em>'+(i+1)+'</em><strong>'+t+'</strong><small>'+s+'</small></button>').join(icon('arrow-right'))}</div>
+ <small>O protótipo lê tabelas no formato da Oficina Modelo. Outros formatos podem gerar dados incompletos.</small>
  </section>`)
+ main.querySelectorAll('.step').forEach(el=>el.onclick=()=>guide(+el.dataset.step))
  $('#upload').onclick=()=>pick.click()
  $('#demo').onclick=()=>run()
  const drop=$('#drop')
@@ -33,15 +51,15 @@ function home(msg=''){
 }
 pick.onchange=()=>{if(pick.files.length)run(pick.files[0])}
 async function run(file){
- const started=performance.now()
+ window.scrollTo(0,0)
  try{
  if(file&&(!/\.pdf$/i.test(file.name)||file.size>10000000))throw Error('Selecione um PDF de até 10 MB.')
- draw('<section class="loading">'+icon('loader-circle')+'<h2>Preparando a planilha</h2><p id="status">Abrindo PDF</p></section>')
+ draw('<section class="loading">'+icon('loader-circle')+'<small>Passo 2 de 3</small><h2>Preparando a planilha</h2><p id="status">Abrindo PDF</p></section>')
  const blob=file||await (await fetch('./exemplo.pdf')).blob()
  url=URL.createObjectURL(blob)
  const data=await read(new Uint8Array(await blob.arrayBuffer()),s=>$('#status').textContent=s)
  if(data.warnings.length)throw Error(data.warnings.join(' ')+' Não foi possível validar a cobertura.')
- result(data,((performance.now()-started)/1000).toFixed(1))
+ result(data,file?.name||'Tabela de exemplo.pdf')
  }catch(e){console.error(e);home(e.message||'Falha de leitura. Tente outro PDF.')}
 }
 function download(rows,name){
@@ -49,25 +67,44 @@ function download(rows,name){
  a.href=URL.createObjectURL(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}))
  a.download=name+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
 }
-function result({rows,pages,start},time){
+function result({rows,pages,start},filename){
  const revised=structuredClone(rows)
  function show(){
  const r=revised.find(x=>x.issue),pending=revised.filter(x=>x.issue).length
+ const neighbors=r?rows.filter(x=>x.code===r.code&&x.value&&x.variation.includes('Grade ')&&Math.abs(Number(x.variation.split('Grade ').pop())-Number(r.variation.split('Grade ').pop()))===1):[]
+ const why=neighbors.length===2?'As grades vizinhas custam '+fmt(neighbors[0].value)+' e '+fmt(neighbors[1].value)+'. Confirme o preço com o fornecedor antes de usá-lo.':r?.issue
  const changed=revised.some(x=>x.changed)
  draw(`<section class="done"><button id="back">${icon('arrow-left')}Nova tabela</button>
- <h1>Planilha gerada</h1><p>${pages.length} páginas · ${rows.length} variações · ${rows.filter(x=>x.value!==null).length} preços · ${time.replace('.',',')} s</p>
- <div class="actions"><button class="primary" id="download">${icon('download')}Baixar CSV original</button>${changed?'<button id="copy">Baixar cópia revisada</button>':''}</div>
- ${r?`<aside><strong>${icon('triangle-alert')}${pending} para conferir</strong><h2>${escape(r.product)} · ${fmt(r.value)}</h2>
- <span>${escape(r.code+' · '+r.variation)}</span><p>${escape(r.issue)}</p>
- <a href="${url}#page=${r.pg}" target="_blank" rel="noopener">Ver página ${r.pg} do PDF ↗</a>
- <div class="actions"><button id="keep">Confirmar valor</button><button id="edit">Corrigir na cópia</button></div>
- <form hidden id="change"><input required type="text" aria-label="Preço confirmado" placeholder="Ex. 1250,00" pattern="[0-9]+([,.][0-9]{1,2})?"><button>Salvar na cópia</button></form></aside>`:'<p>Sem alertas de preço pendentes.</p>'}
- <details><summary>Visualizar dados e notas do fornecedor</summary><p>Vigência a partir de ${escape(start)}. Preços unitários publicados, sem cálculo de impostos, frete ou descontos adicionais. Campos sem preço ficam vazios.</p>
+ <h1>Sua planilha está pronta</h1>
+ <p class="source">${escape(filename)} · ${pages.length} páginas</p>
+ <div class="preview">
+ <div class="line"><strong>Prévia da planilha</strong><span>${rows.length} variações</span></div>
+ <table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th></tr></thead><tbody>${rows.slice(0,3).map(x=>`<tr><td>${escape(x.product)}</td><td>${escape(x.variation)}</td><td>${fmt(x.value)||escape(x.state)}</td></tr>`).join('')}</tbody></table>
+ <button id="all">Ver todas as variações ${icon('arrow-down')}</button></div>
+ <div class="actions"><button class="primary" id="download">${icon('download')}Baixar planilha${changed?' sem alterações':''}</button>${changed?'<button id="copy">Baixar planilha revisada</button>':''}</div>
+ <small id="receipt" role="status">Precos.csv · Abre no Excel · Inclui todas as ${pages.length} páginas</small>
+ ${r?`<aside><strong>${icon('triangle-alert')}${pending===1?'1 preço merece atenção':pending+' preços merecem atenção'}</strong>
+ <p>O PDF informa <b>${fmt(r.value)||'preço indefinido'}</b> para ${escape(r.product+' ('+r.code+'), '+r.variation.replace(' | ',', '))}.</p>
+ <p>${escape(why)}</p><p>A planilha mantém o valor do PDF. Você pode baixá-la agora.</p>
+ <button id="review" aria-expanded="false">Conferir preço ${icon('chevron-down')}</button>
+ <div id="reviewbox" hidden>
+ <p>Compare com o documento do fornecedor antes de decidir.</p>
+ <a href="${url}#page=${r.pg}" target="_blank" rel="noopener">Abrir PDF do fornecedor na página ${r.pg} ↗</a>
+ <div class="actions"><button id="keep">Manter preço</button><button id="edit">Corrigir em uma cópia</button></div>
+ <form hidden id="change"><input required type="text" aria-label="Preço confirmado" placeholder="Ex. 1250,00" pattern="[0-9]+([,.][0-9]{1,2})?"><button>Salvar na cópia</button></form></div></aside>`:'<p>Sem alertas de preço pendentes.</p>'}
+ <details><summary>${changed?'Planilha revisada':'Planilha completa'} e notas do fornecedor</summary><p>Vigência a partir de ${escape(start)}. Preços unitários publicados, sem cálculo de impostos, frete ou descontos adicionais. Campos sem preço ficam vazios.</p>
  <div class="scroll"><table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th><th>Situação</th><th>Origem</th></tr></thead><tbody>${revised.map(x=>'<tr>'+[x.product+' ('+x.code+')',x.variation,fmt(x.value),x.issue||x.state+' '+x.note,'Pág. '+x.pg].map(t=>'<td>'+escape(t)+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details></section>`)
  $('#back').onclick=()=>home()
- $('#download').onclick=()=>download(rows,'Precos')
+ $('#all').onclick=()=>{const d=$('details');d.open=true;d.scrollIntoView({block:'start'});$('summary').focus({preventScroll:true})}
+ $('#download').onclick=()=>{download(rows,'Precos');$('#receipt').textContent='Download iniciado. Abra Precos.csv na pasta de downloads.'}
  if(changed)$('#copy').onclick=()=>download(revised,'Precos-revisados')
  if(!r)return
+ $('#review').onclick=()=>{
+  const box=$('#reviewbox')
+  box.hidden=!box.hidden
+  $('#review').setAttribute('aria-expanded',String(!box.hidden))
+  if(!box.hidden)box.scrollIntoView({block:'nearest'})
+ }
  function accept(value){r.state=value===r.value?'Confirmado':'Corrigido';r.value=value;r.issue='';r.changed=true;show()}
  $('#keep').onclick=()=>accept(r.value)
  $('#edit').onclick=()=>{$('#change').hidden=false;$('#change input').focus()}
@@ -76,3 +113,4 @@ function result({rows,pages,start},time){
  show()
 }
 home()
+
