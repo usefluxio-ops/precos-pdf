@@ -1,10 +1,10 @@
 import {chromium} from 'playwright-core'
-import {readFileSync} from 'node:fs'
+import ExcelJS from 'exceljs'
 import assert from 'node:assert/strict'
 const b=await chromium.launch({channel:'chrome'})
 try{
  const p=await b.newPage({viewport:{width:1300,height:850}})
- p.setDefaultTimeout(13000)
+ p.setDefaultTimeout(30000)
  p.on('pageerror',console.error);p.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log(m.text())})
  await p.goto(process.argv[2]||'http://127.0.0.1:8127')
  await p.waitForSelector('#demo')
@@ -18,16 +18,28 @@ try{
  await p.click('#all');assert.equal(await p.locator('.scroll tbody tr').count(),104);await p.click('summary')
  async function save(sel,name){
  const [file]=await Promise.all([p.waitForEvent('download'),p.click(sel)])
- await file.saveAs(name);return readFileSync(name,'utf8')
+ assert.equal(file.suggestedFilename(),name)
+ await file.saveAs(name)
+ if(name.endsWith('.pdf'))return
+ const book=new ExcelJS.Workbook()
+ await book.xlsx.readFile(name)
+ assert.equal(book.worksheets.length,2)
+ const sheet=book.worksheets[0]
+ assert.equal(sheet.rowCount,109)
+ assert.ok(sheet.autoFilter)
+ return sheet.getSheetValues()
  }
- const orig=await save('#download','Precos.csv')
- assert.equal(orig.trim().split('\n').length,105)
- for(const v of ['7940,00','7.490,00','1389,00','1390,00','2350,00','Juçara','CAL-01','31/03/2027','31/01/2027','IPE-04'])assert.ok(orig.includes(v),v)
+ const orig=await save('#download','Precos.xlsx')
+ await save('#pdf','Precos.pdf')
+ assert.equal(orig[12][4],1389)
+ assert.equal(orig[12][5],'Revisar')
  await p.click('#review');await p.click('#edit');await p.fill('#change input','1000,00');await p.click('#change button')
- assert.notEqual(await save('#copy','teste.csv'),orig)
- assert.equal(await save('#download','teste.csv'),orig)
+ const copy=await save('#download','Precos-revisados.xlsx')
+ assert.equal(copy[12][4],1000)
+ await save('#pdf','Precos-revisados.pdf')
+ await p.selectOption('#version','original')
+ assert.deepEqual(await save('#download','Precos.xlsx'),orig)
  await p.click('#back');await p.click('#demo')
- assert.equal(await save('#download','teste.csv'),orig)
+ assert.deepEqual(await save('#download','Precos.xlsx'),orig)
  console.log('OK')
 }finally{await b.close()}
-

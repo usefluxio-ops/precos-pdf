@@ -1,5 +1,5 @@
 import {read} from './read.mjs'
-import {csv} from './parser.mjs'
+import {excel,pdf} from './export.mjs'
 const $=s=>document.querySelector(s),main=$('main'),pick=$('#pick')
 const icon=n=>'<i data-lucide="'+n+'"></i>'
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -14,7 +14,7 @@ $('#theme').onclick=()=>{localStorage.tema=document.body.classList.contains('dar
 const tutorial=[
  ['Selecione o PDF','Arraste a tabela do fornecedor ou clique em “Selecionar PDF”. Para testar sem arquivo, use o exemplo da Oficina Modelo.'],
  ['Acompanhe a leitura','O sistema lê cada página e organiza produto, variação e preço. Aguarde a prévia aparecer. O PDF fica no seu navegador.'],
- ['Baixe a planilha','Clique em “Baixar planilha” e abra Precos.csv no Excel. Se houver um preço suspeito, confira o PDF antes de usá-lo. Você pode baixar o arquivo sem alterar nada.']
+ ['Baixe a planilha','Escolha Excel para filtrar os preços ou PDF para consultar e imprimir. Se houver um preço suspeito, confira o PDF antes de usá-lo. Você pode baixar o arquivo sem alterar nada.']
 ]
 function guide(i){
  const dialog=$('#guide')
@@ -32,13 +32,13 @@ let url
 function home(msg=''){
  if(url)URL.revokeObjectURL(url)
  pick.value=''
- draw(`<section><h1>Do PDF à planilha</h1><p>Transforme a tabela do fornecedor em uma planilha para abrir no Excel.</p>
+ draw(`<section><h1>Do PDF à planilha</h1><p>Transforme a tabela do fornecedor em uma planilha Excel ou em um PDF organizado.</p>
  ${msg?'<aside role="alert">'+escape(msg)+'</aside>':''}
- <div id="drop"><div class="papers"><b>PDF</b><b>CSV</b></div>
+ <div id="drop"><div class="papers"><b>PDF</b><b>XLS</b></div>
  <h2>Arraste o PDF para cá</h2><button class="primary" id="upload">${icon('upload')}Selecionar PDF</button>
  <small>Até 10 MB • 30 páginas</small></div>
  <button id="demo">Experimentar com o PDF de exemplo ${icon('arrow-right')}</button>
- <div class="steps">${[['Envie o PDF','Ou use o exemplo.'],['Aguarde a leitura','Os preços são extraídos.'],['Baixe a planilha','Abra no Excel.']].map(([t,s],i)=>'<button class="step" data-step="'+i+'"><em>'+(i+1)+'</em><strong>'+t+'</strong><small>'+s+'</small></button>').join(icon('arrow-right'))}</div>
+ <div class="steps">${[['Envie o PDF','Ou use o exemplo.'],['Aguarde a leitura','Os preços são extraídos.'],['Baixe a planilha','Excel ou PDF.']].map(([t,s],i)=>'<button class="step" data-step="'+i+'"><em>'+(i+1)+'</em><strong>'+t+'</strong><small>'+s+'</small></button>').join(icon('arrow-right'))}</div>
  <small>O protótipo lê tabelas no formato da Oficina Modelo. Outros formatos podem gerar dados incompletos.</small>
  </section>`)
  main.querySelectorAll('.step').forEach(el=>el.onclick=()=>guide(+el.dataset.step))
@@ -59,30 +59,28 @@ async function run(file){
  url=URL.createObjectURL(blob)
  const data=await read(new Uint8Array(await blob.arrayBuffer()),s=>$('#status').textContent=s)
  if(data.warnings.length)throw Error(data.warnings.join(' ')+' Não foi possível validar a cobertura.')
- result(data,file?.name||'Tabela de exemplo.pdf')
+ result(data,file?.name||'exemplo.pdf')
  }catch(e){console.error(e);home(e.message||'Falha de leitura. Tente outro PDF.')}
 }
-function download(rows,name){
- const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}))
- a.download=name+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
-}
 function result({rows,pages,start},filename){
+ let useCopy=false
  const revised=structuredClone(rows)
  function show(){
  const r=revised.find(x=>x.issue),pending=revised.filter(x=>x.issue).length
  const neighbors=r?rows.filter(x=>x.code===r.code&&x.value&&x.variation.includes('Grade ')&&Math.abs(Number(x.variation.split('Grade ').pop())-Number(r.variation.split('Grade ').pop()))===1):[]
  const why=neighbors.length===2?'As grades vizinhas custam '+fmt(neighbors[0].value)+' e '+fmt(neighbors[1].value)+'. Confirme o preço com o fornecedor antes de usá-lo.':r?.issue
  const changed=revised.some(x=>x.changed)
+ const selected=useCopy?revised:rows
  draw(`<section class="done"><button id="back">${icon('arrow-left')}Nova tabela</button>
  <h1>Sua planilha está pronta</h1>
  <p class="source">${escape(filename)} · ${pages.length} páginas</p>
  <div class="preview">
  <div class="line"><strong>Prévia da planilha</strong><span>${rows.length} variações</span></div>
- <table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th></tr></thead><tbody>${rows.slice(0,3).map(x=>`<tr><td>${escape(x.product)}</td><td>${escape(x.variation)}</td><td>${fmt(x.value)||escape(x.state)}</td></tr>`).join('')}</tbody></table>
+ <table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th></tr></thead><tbody>${selected.slice(0,3).map(x=>`<tr><td>${escape(x.product)}</td><td>${escape(x.variation)}</td><td>${fmt(x.value)||escape(x.state)}</td></tr>`).join('')}</tbody></table>
  <button id="all">Ver todas as variações ${icon('arrow-down')}</button></div>
- <div class="actions"><button class="primary" id="download">${icon('download')}Baixar planilha${changed?' sem alterações':''}</button>${changed?'<button id="copy">Baixar planilha revisada</button>':''}</div>
- <small id="receipt" role="status">Precos.csv · Abre no Excel · Inclui todas as ${pages.length} páginas</small>
+ ${changed?'<label id="choice">Versão para baixar <select id="version"><option value="original">Extração automática</option><option value="copy" '+(useCopy?'selected':'')+'>Cópia revisada</option></select></label>':''}
+ <div class="actions"><button class="primary" id="download">${icon('sheet')}Baixar Excel</button><button class="report" id="pdf">${icon('file-text')}Baixar PDF</button></div>
+ <small id="receipt" role="status">Excel para filtrar e editar. PDF para consultar e imprimir.</small>
  ${r?`<aside><strong>${icon('triangle-alert')}${pending===1?'1 preço merece atenção':pending+' preços merecem atenção'}</strong>
  <p>O PDF informa <b>${fmt(r.value)||'preço indefinido'}</b> para ${escape(r.product+' ('+r.code+'), '+r.variation.replace(' | ',', '))}.</p>
  <p>${escape(why)}</p><p>A planilha mantém o valor do PDF. Você pode baixá-la agora.</p>
@@ -92,12 +90,27 @@ function result({rows,pages,start},filename){
  <a href="${url}#page=${r.pg}" target="_blank" rel="noopener">Abrir PDF do fornecedor na página ${r.pg} ↗</a>
  <div class="actions"><button id="keep">Manter preço</button><button id="edit">Corrigir em uma cópia</button></div>
  <form hidden id="change"><input required type="text" aria-label="Preço confirmado" placeholder="Ex. 1250,00" pattern="[0-9]+([,.][0-9]{1,2})?"><button>Salvar na cópia</button></form></div></aside>`:'<p>Sem alertas de preço pendentes.</p>'}
- <details><summary>${changed?'Planilha revisada':'Planilha completa'} e notas do fornecedor</summary><p>Vigência a partir de ${escape(start)}. Preços unitários publicados, sem cálculo de impostos, frete ou descontos adicionais. Campos sem preço ficam vazios.</p>
- <div class="scroll"><table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th><th>Situação</th><th>Origem</th></tr></thead><tbody>${revised.map(x=>'<tr>'+[x.product+' ('+x.code+')',x.variation,fmt(x.value),x.issue||x.state+' '+x.note,'Pág. '+x.pg].map(t=>'<td>'+escape(t)+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details></section>`)
+ <details><summary>${useCopy?'Planilha revisada':'Planilha completa'} e notas do fornecedor</summary><p>Vigência a partir de ${escape(start)}. Preços unitários publicados, sem cálculo de impostos, frete ou descontos adicionais. Campos sem preço ficam vazios.</p>
+ <div class="scroll"><table><thead><tr><th>Produto</th><th>Variação</th><th>Preço</th><th>Situação</th><th>Origem</th></tr></thead><tbody>${selected.map(x=>'<tr>'+[x.product+' ('+x.code+')',x.variation,fmt(x.value),x.issue||x.state+' '+x.note,'Pág. '+x.pg].map(t=>'<td>'+escape(t)+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details></section>`)
  $('#back').onclick=()=>home()
  $('#all').onclick=()=>{const d=$('details');d.open=true;d.scrollIntoView({block:'start'});$('summary').focus({preventScroll:true})}
- $('#download').onclick=()=>{download(rows,'Precos');$('#receipt').textContent='Download iniciado. Abra Precos.csv na pasta de downloads.'}
- if(changed)$('#copy').onclick=()=>download(revised,'Precos-revisados')
+ if(changed)$('#version').onchange=e=>{useCopy=e.target.value==='copy';show()}
+ async function save(format){
+  const receipt=$('#receipt'),buttons=main.querySelectorAll('#download,#pdf')
+  buttons.forEach(b=>b.disabled=true)
+  receipt.textContent='Preparando o arquivo…'
+  try{
+   const name='Precos'+(useCopy?'-revisados':'')+'.'+format
+   const blob=await (format==='xlsx'?excel:pdf)(selected,filename,useCopy?'Cópia revisada':'Extração automática')
+   const a=document.createElement('a')
+   a.href=URL.createObjectURL(blob);a.download=name;a.click()
+   setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+   receipt.textContent='Download iniciado. Procure '+name+' na pasta de downloads.'
+  }catch(e){console.error(e);receipt.textContent='Não foi possível gerar o arquivo. Recarregue a página e tente novamente.'}
+  finally{buttons.forEach(b=>b.disabled=false)}
+ }
+ $('#download').onclick=()=>save('xlsx')
+ $('#pdf').onclick=()=>save('pdf')
  if(!r)return
  $('#review').onclick=()=>{
   const box=$('#reviewbox')
@@ -105,7 +118,7 @@ function result({rows,pages,start},filename){
   $('#review').setAttribute('aria-expanded',String(!box.hidden))
   if(!box.hidden)box.scrollIntoView({block:'nearest'})
  }
- function accept(value){r.state=value===r.value?'Confirmado':'Corrigido';r.value=value;r.issue='';r.changed=true;show()}
+ function accept(value){r.state=value===r.value?'Confirmado':'Corrigido';r.value=value;r.issue='';r.changed=true;useCopy=true;show()}
  $('#keep').onclick=()=>accept(r.value)
  $('#edit').onclick=()=>{$('#change').hidden=false;$('#change input').focus()}
  $('#change').onsubmit=e=>{e.preventDefault();const n=Number($('#change input').value.replace(',','.'));if(n>0&&Number.isFinite(n))accept(n)}
@@ -113,4 +126,5 @@ function result({rows,pages,start},filename){
  show()
 }
 home()
+
 
