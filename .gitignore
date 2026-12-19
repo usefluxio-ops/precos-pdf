@@ -1,0 +1,8 @@
+node_modules/
+site/
+*.png
+*.traineddata
+teste.csv
+exemplo.pdf
+probe.mjs
+inspect.mjs
